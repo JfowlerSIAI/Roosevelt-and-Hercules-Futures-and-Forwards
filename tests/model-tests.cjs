@@ -21,7 +21,7 @@ function openGame(mode, eventNames, rolls) {
   const context = createContext({ document: { addEventListener() {} }, Math: math });
   runInContext(gameSource, context, { filename: gamePath });
   const game = runInContext(`({ newGame, submitDecision, nextMonth, borrow, runScenario,
-    TR_EVENTS, HERC_EVENTS, NO_HEDGE_POLICY, get state() { return state; } })`, context);
+    TR_EVENTS, HERC_EVENTS, NO_HEDGE_POLICY, analyzeRun, selectLessonKey, get state() { return state; } })`, context);
 
   // Pick real game events in a fixed order, independent of their draw weights.
   const library = mode === 'TR' ? game.TR_EVENTS : game.HERC_EVENTS;
@@ -109,4 +109,77 @@ playMonths(borrower, 0, [0, 0, 0, 0, 0], (month, state) => {
 checkSettlement(borrower, 6400, 6500, 'Borrowing $1000 through the final month costs $100 net');
 equal(borrower.state.debt, 0, 'Settlement pays off outstanding debt');
 
-console.log(`${checks} settlement model checks passed.`);
+function lessonFor(game) {
+  return game.selectLessonKey(game.analyzeRun());
+}
+
+// Margin call: short 80 at $52 into two Beef Bonanzas (futures x1.4 each).
+// Month 1: futures $52 -> $72.80, MTM -$1664, feed -$500, cash $1836.
+// Month 2: futures -> $101.92, MTM -$2329.60, feed -$500, cash -$993.60.
+const margin = openGame('TR', ['Beef Bonanza!', 'Beef Bonanza!', ...Array(3).fill(quietRange)], Array(5).fill(0));
+margin.submitDecision(0, 80);
+close(margin.state.lastMtm, -1664, 'First Beef Bonanza marks the short 80 down $20.80 per head');
+close(margin.state.cash, 1836, 'Cash after the first margin debit and feed');
+equal(margin.state.hadCashCrisis, false, 'One adverse month leaves the rancher solvent');
+margin.nextMonth();
+margin.submitDecision(0, 0);
+close(margin.state.lastMtm, -2329.6, 'Second Beef Bonanza marks the short down $29.12 per head');
+close(margin.state.cash, -993.6, 'Second margin debit pushes cash below zero');
+equal(margin.state.hadCashCrisis, true, 'Negative cash is recorded as a cash crisis');
+assert.throws(() => margin.nextMonth(), /underwater/, 'Cannot advance while cash is negative');
+checks++;
+equal(margin.state.turn, 2, 'A refused advance stays in month 2');
+margin.borrow(2500);
+close(margin.state.cash, 1506.4, 'Borrowing covers the margin deficit');
+margin.nextMonth();
+for (let month = 3; month <= 5; month++) {
+  margin.submitDecision(0, 0);
+  if (month < 5) margin.nextMonth();
+}
+// Debt $2500 grows 10% in months 3-5 to $3327.50. Spot ends at $98 and
+// futures at $101.92, so convergence pays 80 x $3.92 = $313.60. Cash is
+// $6.40 + $313.60 + $9800 sale - $3327.50 debt. Unhedged: $4000 - $2500 + $9800.
+close(margin.state.debt, 3327.5, 'Debt includes three months of 10% interest before settlement');
+margin.nextMonth();
+checkSettlement(margin, 6792.5, 11300, 'Roosevelt margin call funded by borrowing');
+equal(lessonFor(margin), 'tr-margin-call', 'A cash crisis selects the margin-call lesson');
+
+// Basis risk: the railroad strike case above without borrowing or negative cash.
+const basis = openGame('TR', ['Railroad Strike!', ...Array(4).fill(quietRange)], Array(5).fill(0));
+playMonths(basis, 80, [0, 0, 0, 0, 0]);
+equal(basis.state.hadCashCrisis, false, 'Railroad strike short 80 stays solvent');
+equal(lessonFor(basis), 'tr-basis-risk', 'A hedged railroad strike selects the basis-risk lesson');
+
+const trLessons = [
+  // Scenario, cattle short, expected lesson
+  ['Roosevelt no hedge', 0, 'no-hedge'],
+  ['Roosevelt short 160 of 100 head', 160, 'over-hedge'],
+  ['Roosevelt short 80 of 100 head', 80, 'balanced-hedge'],
+];
+for (const [scenario, cattle, lesson] of trLessons) {
+  const game = openGame('TR', Array(5).fill(quietRange), Array(5).fill(0));
+  playMonths(game, cattle, [0, 0, 0, 0, 0]);
+  equal(lessonFor(game), lesson, `${scenario} selects the ${lesson} lesson`);
+}
+
+// Hercules lessons reuse the bandit/drought paths above. The grain-default
+// lesson is left out: analyzeRun() does not return grainDefaults, so
+// selectLessonKey() cannot reach it (reported separately).
+const herculesLessons = [
+  ['Defaulted with a delivery shortfall', 100, 0.80, 'herc-counterparty-default'],
+];
+for (const [scenario, cattle, finalRoll, lesson] of herculesLessons) {
+  const game = openGame('HERC', herculesEvents, [0, 0.79, 0.80, 0, 0, finalRoll]);
+  playMonths(game, cattle, [0, 90, 90, 0, 0]);
+  equal(lessonFor(game), lesson, `${scenario} selects the ${lesson} lesson`);
+}
+
+// Calm months keep trust at 100%: a 90-head forward is honored with no grain defaults.
+const calm = openGame('HERC', Array(5).fill('Calm on the Argolid'), [0, 0, 0, 0, 0, 0]);
+playMonths(calm, 90, [0, 0, 0, 0, 0]);
+// Feed 5 x $500, sale 100 x $50, forward pays 90 x ($52 - $50).
+checkSettlement(calm, 6680, 6500, 'Hercules calm year with a 90-head forward');
+equal(calm.state.kingHonoredCattle, true, 'Full trust honors the cattle forward');
+equal(lessonFor(calm), 'herc-forwards-work', 'An honored forward selects the forwards-work lesson');
+
+console.log(`${checks} model checks passed.`);

@@ -25,8 +25,9 @@ To help students understand the underlying math, the tool relies on the followin
 
 ### Model tests
 
-Run `node tests/model-tests.cjs` from the repository root to check settlement and the
-unhedged benchmark in both modes. The tests use only Node.js built-ins.
+Run `node tests/model-tests.cjs` from the repository root to check settlement, the
+unhedged benchmark, margin calls and borrowing, and the debrief's choice of key
+lesson in both modes. The tests use only Node.js built-ins.
 
 ### Accessibility
 
