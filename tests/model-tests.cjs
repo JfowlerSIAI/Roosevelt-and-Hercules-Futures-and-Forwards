@@ -162,15 +162,18 @@ for (const [scenario, cattle, lesson] of trLessons) {
   equal(lessonFor(game), lesson, `${scenario} selects the ${lesson} lesson`);
 }
 
-// Hercules lessons reuse the bandit/drought paths above. The grain-default
-// lesson is left out: analyzeRun() does not return grainDefaults, so
-// selectLessonKey() cannot reach it (reported separately).
+// Hercules lessons reuse the bandit/drought paths above, where one grain lock
+// fails. A cattle default outranks it; an honored forward with a failed grain
+// lock selects the grain-default lesson.
 const herculesLessons = [
   ['Defaulted with a delivery shortfall', 100, 0.80, 'herc-counterparty-default'],
+  ['Honored with enough cattle', 90, 0.79, 'herc-grain-default'],
+  ['Honored with a delivery shortfall', 100, 0.79, 'herc-grain-default'],
 ];
 for (const [scenario, cattle, finalRoll, lesson] of herculesLessons) {
   const game = openGame('HERC', herculesEvents, [0, 0.79, 0.80, 0, 0, finalRoll]);
   playMonths(game, cattle, [0, 90, 90, 0, 0]);
+  equal(game.analyzeRun().grainDefaults, 1, `${scenario} reports one grain default to the debrief`);
   equal(lessonFor(game), lesson, `${scenario} selects the ${lesson} lesson`);
 }
 

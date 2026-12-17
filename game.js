@@ -693,6 +693,7 @@ function analyzeRun() {
   return {
     mode, placed, totalGrainLocked, monthsLocked, noHedge, overHedged,
     railroadShock, kingDefaultedCattle,
+    grainDefaults: state.grainDefaults || 0,
     cattleRatio: placed / INITIAL.herd,
   };
 }
