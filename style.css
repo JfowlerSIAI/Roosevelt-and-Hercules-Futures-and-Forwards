@@ -445,6 +445,43 @@ abbr {
   line-height: 1.5;
 }
 
+/* Futures and forward settlement comparison */
+.settlement-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6rem 0 0.9rem;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+.settlement-table th,
+.settlement-table td {
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px dotted var(--rule);
+  text-align: right;
+}
+.settlement-table th[scope="row"] { text-align: left; font-weight: normal; }
+.settlement-table thead th,
+.settlement-table thead td { border-bottom: 2px solid var(--rule); }
+.settlement-table th[scope="rowgroup"] {
+  text-align: left;
+  color: var(--accent);
+  padding-top: 0.8rem;
+}
+.settlement-table .total-row th,
+.settlement-table .total-row td {
+  font-weight: bold;
+  border-top: 1px solid var(--ink);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Profit sparkline */
 .sparkline-wrap { margin: 1.2rem 0; text-align: left; }
 .sparkline-title {
@@ -485,11 +522,17 @@ button.secondary { background: var(--panel); color: var(--accent); }
 button.secondary:hover:not(:disabled) { background: var(--accent); color: #fff; }
 
 @media (max-width: 720px) {
+  header:not(.cob-brand) { grid-template-columns: 1fr; row-gap: 0.4rem; padding: 1rem; }
+  header:not(.cob-brand) h1,
+  .header-meta { grid-column: 1; }
+  .header-meta { justify-self: center; }
   .ledger { grid-template-columns: 1fr; }
   .menu-cards { grid-template-columns: 1fr; }
   .end-grid { grid-template-columns: repeat(2, 1fr); }
   #end { padding: 1.5rem 1.1rem; }
   .strategy-table { font-size: 0.85rem; }
   .strategy-table th, .strategy-table td { padding: 0.4rem 0.35rem; }
+  .settlement-table { font-size: 0.9rem; }
+  .settlement-table th, .settlement-table td { padding: 0.35rem 0.25rem; }
   .counterfactual-section, .skill-luck-section, .insights-section { padding: 0.8rem 0.9rem; }
 }

@@ -20,14 +20,21 @@ To help students understand the underlying math, the tool relies on the followin
   margin-call mechanics on an exchange-traded market.
 * **Forwards mode (Hercules):** Customized bilateral contracts with counterparty-trust
   tracking and settlement risk instead of daily margining.
-* **Debrief:** A month-by-month profit sparkline and settlement ledger let students compare
-  their realized outcome against the counterfactual of the other contract type.
+* **Debrief:** Both modes show month-by-month profit, a settlement ledger, and the same run
+  replayed with no hedge and a full hedge.
+* **Futures and forward cash flows (Roosevelt debrief):** A table replays the run's prices
+  with one cattle hedge held as futures and as a forward. It uses the student's Month 1
+  quantity and strike, or 80 head if they did not hedge. The gross payoffs match, so students
+  can see how monthly settlement changes borrowing, financing cost and final cash. The
+  illustration leaves grain unhedged, assumes the forward is honored without a
+  delivery-shortfall penalty, holds both positions to expiry, and borrows automatically at
+  10% a month. It does not affect play or results.
 
 ### Model tests
 
 Run `node tests/model-tests.cjs` from the repository root to check settlement, the
-unhedged benchmark, margin calls and borrowing, and the debrief's choice of key
-lesson in both modes. The tests use only Node.js built-ins.
+unhedged benchmark, margin calls and borrowing, the futures and forward cash-flow
+comparison, and the debrief's choice of key lesson in both modes. The tests use only Node.js built-ins.
 
 ### Accessibility
 

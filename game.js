@@ -561,7 +561,12 @@ function fmtMoney(n) {
 // Given a fixed world (events + Hercules honor rolls) and a hedging `policy`,
 // returns the deterministic outcome. See resolveMonth()/settle() for the canonical
 // logic this reproduces; keep the two in sync if the accounting ever changes.
-function simulate(mode, events, grainRolls, finalCattleRoll, policy) {
+//
+// Two options serve the settlement comparison only; without them the result is the
+// same as the live game's accounting:
+//   trace                - also return the cattle hedge's own cash flows and borrowing
+//   skipShortfallPenalty - leave out the forward's $1,000 delivery-shortfall penalty
+function simulate(mode, events, grainRolls, finalCattleRoll, policy, options = {}) {
   const sim = {
     cash: INITIAL.cash, herd: INITIAL.herd, debt: 0,
     spotCattle: INITIAL.spotCattle, futCattle: INITIAL.futCattle,
@@ -569,6 +574,7 @@ function simulate(mode, events, grainRolls, finalCattleRoll, policy) {
     trust: 100,
   };
   let cattleShort = 0, cattleStrike = 0, peakDebt = 0;
+  const trace = { monthlyFlows: [], expiryFlow: 0, financingCost: 0, firstBorrowMonth: null };
 
   for (let i = 0; i < events.length; i++) {
     const turn = i + 1;
@@ -586,9 +592,12 @@ function simulate(mode, events, grainRolls, finalCattleRoll, policy) {
     if (ev.applyHerd) sim.herd = ev.applyHerd(sim.herd);
 
     // Mark-to-market the cattle short (TR only).
+    let cattleFlow = 0;
     if (mode === "TR" && cattleShort > 0) {
-      sim.cash += -(sim.futCattle - prevFutCattle) * cattleShort;
+      cattleFlow = -(sim.futCattle - prevFutCattle) * cattleShort;
+      sim.cash += cattleFlow;
     }
+    trace.monthlyFlows.push(cattleFlow);
     // Upkeep — feed at spot, then the month's grain hedge overlay.
     sim.cash -= sim.herd * sim.spotGrain;
     if (grainLockQty > 0) {
@@ -597,28 +606,45 @@ function simulate(mode, events, grainRolls, finalCattleRoll, policy) {
       if (honored) sim.cash += grainLockQty * (sim.spotGrain - grainLockPrice);
     }
     // Debt interest, then auto-borrow any shortfall (mirrors the manual tool).
-    if (sim.debt > 0) sim.debt += sim.debt * 0.10;
-    if (sim.cash < 0) { const d = -sim.cash; sim.cash += d; sim.debt += d; }
+    if (sim.debt > 0) {
+      const interest = sim.debt * 0.10;
+      sim.debt += interest;
+      trace.financingCost += interest;
+    }
+    if (sim.cash < 0) {
+      const d = -sim.cash;
+      sim.cash += d;
+      sim.debt += d;
+      if (trace.firstBorrowMonth === null) trace.firstBorrowMonth = turn;
+    }
     if (sim.debt > peakDebt) peakDebt = sim.debt;
   }
 
   // Settlement (mirror of settle()).
   const heldAtDelivery = sim.herd;
   if (mode === "TR" && cattleShort > 0) {
-    sim.cash += -(sim.spotCattle - sim.futCattle) * cattleShort; // convergence MTM
+    trace.expiryFlow = -(sim.spotCattle - sim.futCattle) * cattleShort; // convergence MTM
+    sim.cash += trace.expiryFlow;
     sim.futCattle = sim.spotCattle;
   }
   sim.cash += sim.herd * sim.spotCattle; // sell physical herd at spot
   if (mode === "HERC" && cattleShort > 0) {
     const honored = finalCattleRoll < sim.trust;
     if (honored) {
-      sim.cash += cattleShort * (cattleStrike - sim.spotCattle);
-      if (heldAtDelivery < cattleShort) sim.cash -= 1000; // delivery shortfall
+      trace.expiryFlow = cattleShort * (cattleStrike - sim.spotCattle);
+      sim.cash += trace.expiryFlow;
+      if (heldAtDelivery < cattleShort && !options.skipShortfallPenalty) sim.cash -= 1000; // delivery shortfall
     }
   }
   if (sim.debt > 0) { sim.cash -= sim.debt; sim.debt = 0; }
 
-  return { finalCash: sim.cash, peakDebt };
+  const result = { finalCash: sim.cash, peakDebt };
+  if (options.trace) {
+    trace.strike = cattleStrike;
+    trace.grossPayoff = trace.monthlyFlows.reduce((sum, flow) => sum + flow, trace.expiryFlow);
+    result.trace = trace;
+  }
+  return result;
 }
 
 // Round a quantity to Roosevelt's batch-of-40 contract grid (HERC takes any int).
@@ -661,6 +687,25 @@ function runScenario(policy) {
     state.finalCattleRoll,
     policy,
   );
+}
+
+// Size of the worked example when the player left the herd unhedged: two contracts.
+const EXAMPLE_CATTLE_SHORT = 80;
+
+// Settlement comparison (Roosevelt debrief): one cattle hedge replayed on this run's
+// events twice, marked to market monthly as futures and settled once as a forward.
+// Everything except settlement timing is held equal, so the gross payoffs match and any
+// gap in final cash is the cost of borrowing along the way. The honor roll of 0 always
+// passes, because Roosevelt's events never lower the counterparty's trust.
+function compareSettlement() {
+  const usesOwnHedge = state.placedCattleShort > 0;
+  const quantity = usesOwnHedge ? state.placedCattleShort : EXAMPLE_CATTLE_SHORT;
+  const policy = { cattleShort: () => quantity, grainLock: () => 0 };
+  const events = state.recorded.map(r => r.event);
+  const options = { trace: true, skipShortfallPenalty: true };
+  const futures = simulate("TR", events, [], 0, policy, options);
+  const forward = simulate("HERC", events, [], 0, policy, options);
+  return { quantity, usesOwnHedge, strike: futures.trace.strike, futures, forward };
 }
 
 // Expected value of a policy: average outcome across N fresh random worlds. The gap
@@ -788,6 +833,7 @@ function computeDebrief() {
     mode, analysis, rows, bestInRun, exAnteKey,
     evActual, luck: state.finalCash - evActual,
     profits, stdDev, volDesc, lessonKey,
+    settlement: mode === "TR" ? compareSettlement() : null,
   };
   return debrief;
 }
@@ -1013,6 +1059,69 @@ function renderSparkline(containerId, profits) {
   });
 }
 
+// Discussion question for the settlement comparison, worded for what this run shows.
+function settlementPrompt({ futures, forward }) {
+  const futMonth = futures.trace.firstBorrowMonth;
+  const fwdMonth = forward.trace.firstBorrowMonth;
+  if (futMonth === null && fwdMonth === null) {
+    return "Neither hedge needed borrowing on this run, so both finished with the same cash. "
+         + "What price path would have forced the futures hedger to borrow?";
+  }
+  const borrowing = futMonth !== null && fwdMonth !== null
+    ? `Borrowing started in Month ${futMonth} with futures and in Month ${fwdMonth} with the forward.`
+    : futMonth !== null
+    ? `The futures hedge first needed borrowing in Month ${futMonth}, and the forward never did.`
+    : `The forward first needed borrowing in Month ${fwdMonth}, and the futures hedge never did.`;
+  const sameCash = Math.abs(futures.finalCash - forward.finalCash) < 0.005;
+  return borrowing + (sameCash
+    ? " What used up the cash, and why did the two hedges still finish with the same balance?"
+    : " What used up the cash, and why did the two hedges finish with different balances?");
+}
+
+function renderSettlement(comparison) {
+  $("#settlement-section").classList.toggle("hidden", !comparison);
+  if (!comparison) {
+    $("#db-settlement").innerHTML = "";
+    return;
+  }
+  const { quantity, usesOwnHedge, strike, futures, forward } = comparison;
+  // Round to cents first so floating-point dust never shows as "-$0.00".
+  const money = (n) => fmtMoney(Math.round(n * 100) / 100 || 0);
+  const flow = (n) => (Math.round(n * 100) > 0 ? "+" : "") + money(n);
+  const month = (m) => m === null ? "None" : `Month ${m}`;
+  const row = (label, format, pick, cls = "") =>
+    `<tr${cls ? ` class="${cls}"` : ""}><th scope="row">${label}</th>`
+    + `<td>${format(pick(futures))}</td><td>${format(pick(forward))}</td></tr>`;
+  const group = (label) => `<tr><th scope="rowgroup" colspan="3">${label}</th></tr>`;
+
+  const size = usesOwnHedge
+    ? `your Month 1 hedge of ${quantity} head at ${money(strike)}`
+    : `an example hedge of ${quantity} head at ${money(strike)}, because you left your cattle unhedged`;
+  const closedEarly = state.liquidatedHedge ? " You closed your hedge early, but here it stays open." : "";
+
+  $("#db-settlement").innerHTML =
+    `<p>Both columns replay your run's prices and herd losses with ${size}. `
+    + "This is an illustration, so it may not match your own ledger.</p>"
+    + '<table class="settlement-table">'
+    + '<caption class="visually-hidden">Cash flows and borrowing for the same cattle hedge as futures and as a forward</caption>'
+    + '<thead><tr><td></td><th scope="col">Futures</th><th scope="col">Forward</th></tr></thead>'
+    + `<tbody>${group("Cash from the hedge")}`
+    + futures.trace.monthlyFlows.map((_, i) => row(`Month ${i + 1}`, flow, r => r.trace.monthlyFlows[i])).join("")
+    + row("Expiry", flow, r => r.trace.expiryFlow)
+    + row("Gross hedge payoff", flow, r => r.trace.grossPayoff, "total-row")
+    + `</tbody><tbody>${group("Borrowing and final cash")}`
+    + row("First borrowing", month, r => r.trace.firstBorrowMonth)
+    + row("Peak debt", money, r => r.peakDebt)
+    + row("Financing cost", money, r => r.trace.financingCost)
+    + row("Final cash", money, r => r.finalCash, "total-row")
+    + "</tbody></table>"
+    + `<p><strong>Discuss:</strong> ${settlementPrompt(comparison)}</p>`
+    + '<p class="table-note">Assumptions: grain is unhedged, both positions are held to expiry, and the forward '
+    + "is honored with no penalty for a delivery shortfall. At expiry the futures price converges to spot. "
+    + "Any cash shortfall is borrowed automatically at 10% a month. Final cash also includes monthly feed "
+    + `and the sale of the herd.${closedEarly}</p>`;
+}
+
 function renderDebrief() {
   const d = debrief;
   const a = d.analysis;
@@ -1058,6 +1167,9 @@ function renderDebrief() {
         + '<em>before</em> the year unfolded. They are often different — that is the point. '
         + 'Peak debt shows the liquidity strain each hedge would have forced on you along the way.</p>';
   $("#db-counterfactual").innerHTML = html;
+
+  // ── Same hedge as futures and as a forward (Roosevelt only) ──
+  renderSettlement(d.settlement);
 
   // ── Skill vs. luck ──
   const luck = Math.round(d.luck);
