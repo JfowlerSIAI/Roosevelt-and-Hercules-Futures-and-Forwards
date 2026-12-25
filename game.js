@@ -415,9 +415,17 @@ function resolveMonth() {
   state.phase = "review";
 }
 
+// Add cash raised during the review step. The ledger shows whole cents, so raising exactly
+// the shortfall it shows can leave up to half a cent uncovered. Count that as covered, or
+// the month stays blocked with cash reading "-$0.00".
+function raiseCash(amount) {
+  state.cash += amount;
+  if (state.cash < 0 && state.cash > -0.006) state.cash = 0;
+}
+
 function borrow(amount) {
   if (amount <= 0) throw new Error("Borrow a positive amount.");
-  state.cash += amount;
+  raiseCash(amount);
   state.debt += amount;
   state.borrowedEver = true;
   if (state.debt > state.peakDebt) state.peakDebt = state.debt;
@@ -429,7 +437,7 @@ function emergencySell(qty) {
   if (qty > state.herd) throw new Error("You can't sell more cattle than you own.");
   const proceeds = qty * state.spotCattle;
   state.herd -= qty;
-  state.cash += proceeds;
+  raiseCash(proceeds);
   log(`Emergency spot sale: ${qty} head @ ${fmtMoney(state.spotCattle)} = ${fmtMoney(proceeds)}.`);
 }
 

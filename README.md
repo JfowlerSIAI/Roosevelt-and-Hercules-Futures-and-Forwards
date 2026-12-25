@@ -34,7 +34,10 @@ To help students understand the underlying math, the tool relies on the followin
 
 Run `node tests/model-tests.cjs` from the repository root to check settlement, the
 unhedged benchmark, margin calls and borrowing, the futures and forward cash-flow
-comparison, and the debrief's choice of key lesson in both modes. The tests use only Node.js built-ins.
+comparison, and the debrief's choice of key lesson in both modes. They also check every
+event's effect and odds, grain locks, emergency sales, closing a hedge early, the
+debrief's strategy table and expected value, and the copied summary. The tests use only
+Node.js built-ins.
 
 ### Accessibility
 
